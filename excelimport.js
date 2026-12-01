@@ -35,7 +35,7 @@ var XIMP = (function () {
     var refMap = {};
     var tickers = POS.map(function (p) {
       var name = str('BOARD', p.col + '5'), old = prevT[name] || {};
-      var t = { t: name, c: p.c, g: old.g || p.g, acct: old.acct || p.acct, price: num('BOARD', p.price) || 0, dy: 0, tax: p.c === 'USD' ? 0.15 : 0, inBuy: old.inBuy != null ? old.inBuy : p.g !== 'GOLD' };
+      var t = { t: name, c: p.c, g: old.g || p.g, acct: old.acct || p.acct, price: num('BOARD', p.price) || 0, dy: 0, tax: p.c === 'USD' ? 0.15 : 0, inBuy: true }; // 금 포함 모든 종목을 월 매수액에 합산 (엑셀 월말일현황과 동일)
       if (p.fx) { t.fx = num('BOARD', p.fx); refMap[p.ref] = name; }
       if (p.dy) { t.dy = num('BOARD', 'AL' + p.dy) || 0; t.tax = num('BOARD', 'AM' + p.dy) || 0; }
       else if (old.dy != null) { t.dy = old.dy; t.tax = old.tax; }
