@@ -754,7 +754,7 @@ var ENG = (function () {
       var p = o.per[r.t] = o.per[r.t] || { usd: 0, q: 0, krw: 0 };
       var c = rowCost(r, tk);
       p.q += r.q; p.krw += c; if (tk.c === 'USD') p.usd += r.p * r.q;
-      if (tk.inBuy !== false) o.total += c;
+      o.total += c; // 금 포함 모든 종목 합산 (엑셀 월말일현황과 동일, 예전에 저장된 '제외' 설정은 무시)
     });
     var list = Object.keys(m).sort().map(function (k) { return m[k]; });
     var pos = list.filter(function (o) { return o.total > 0; });
