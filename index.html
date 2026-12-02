@@ -598,7 +598,7 @@ td { border-bottom-color: var(--line); }
   var W = null, wid = 0, wq = {};
   window.__parseXlsx = function (b64, prev) {
     if (!window.Worker) return Promise.reject({ code: 'tool_error', message: 'no worker' });
-    if (!W) { W = new Worker('worker.js'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
+    if (!W) { W = new Worker('worker.js?v=24'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
     return new Promise(function (res, rej) { var id = ++wid; wq[id] = { res: res, rej: rej }; W.postMessage({ id: id, b64: b64, prev: JSON.parse(JSON.stringify(prev)) }); });
   };
   window.claude = { use: function (n) { return Promise.resolve(n === 'db' ? db : n === 'mcp' ? mcp : n === 'downloads' ? downloads : null); } };
