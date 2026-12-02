@@ -53,7 +53,7 @@ var XIMP = (function () {
     var settings = {
       asOf: asOf, priceAt: asOf || (ps.priceAt || null), fxNow: num('BOARD', 'B8'), deposit: num('BOARD', 'L4') || 0, cashBal: num('BOARD', 'O4') || 0,
       bilUsd: num('BOARD', 'S4') || 0, bilFx: num('BOARD', 'R4') || 0, bilDy: num('BOARD', 'AL8') || 0, bilTax: num('BOARD', 'AM8') || 0,
-      goal: num('월말일현황', 'Y2') || ps.goal || 1000000000, tickers: tickers,
+      goal: ps.goal || 1000000000, tickers: tickers,
       addBuy: ps.addBuy || {}, limits: { pension: pension, isa: isa }, taxSell: ps.taxSell || {}
     };
     /* --- 목표비중 (입력칸만 읽고 계산은 앱에서) --- */
@@ -92,20 +92,42 @@ var XIMP = (function () {
       trades.push(row);
     }
 
-    /* --- 월말일현황 --- */
-    var mrows = [], liveMemo = {}, liveIssue = {}, yr = null, lastM = lastRow('월말일현황');
-    for (r = 5; r <= lastM; r++) {
-      var a = v('월말일현황', 'A' + r); if (typeof a === 'number' && a > 1900 && a < 2200 && !f('월말일현황', 'A' + r)) yr = a;
-      var mo = num('월말일현황', 'B' + r); if (!yr || !mo) continue;
-      var ym = yr + '-' + String(mo).padStart(2, '0');
-      var jf = f('월말일현황', 'J' + r), jv = num('월말일현황', 'J' + r);
-      var issue = [str('월말일현황', 'C' + r), str('월말일현황', 'D' + r)].filter(Boolean).join(' / '), memo2 = str('월말일현황', 'O' + r);
-      if (jf) { if (jf.indexOf('$J$2') < 0) { if (memo2) liveMemo[ym] = memo2; if (issue) liveIssue[ym] = issue; } continue; }
-      if (jv == null) continue;
-      mrows.push({ ym: ym, issue: issue, fx: r6(num('월말일현황', 'E' + r)), buy: r6(num('월말일현황', 'G' + r)) || 0, total: r6(jv), stock: r6(num('월말일현황', 'K' + r)) || 0, cash: r6(num('월말일현황', 'M' + r)) || 0, memo: memo2 });
+    /* --- 월말일현황 (열 위치는 3~4행 제목으로 찾음: 열을 끼워 넣어도 동작) --- */
+    var MS = '월말일현황', EC = X.utils.encode_col, hd = {};
+    for (var ci = 0; ci < 30; ci++) {
+      var h3 = str(MS, EC(ci) + '3').replace(/\s+/g, ''), h4 = str(MS, EC(ci) + '4').replace(/\s+/g, '');
+      if (!hd.fx && /환율/.test(h3)) hd.fx = EC(ci);
+      if (!hd.sur && /창출|잉여/.test(h3)) hd.sur = EC(ci);
+      if (!hd.buy && /^매수/.test(h3)) hd.buy = EC(ci);
+      if (!hd.issue && /이슈/.test(h3)) hd.issue = EC(ci);
+      if (!hd.memo && /비고|메모/.test(h3)) hd.memo = EC(ci);
+      if (!hd.total && /^총자산$/.test(h4)) hd.total = EC(ci);
+      if (!hd.stock && /^주식/.test(h4)) hd.stock = EC(ci);
+      if (!hd.cash && /^현금/.test(h4)) hd.cash = EC(ci);
     }
-    var ms = [];
-    ['AC', 'AD', 'AE', 'AF', 'AG', 'AH', 'AI', 'AJ'].forEach(function (col) { var lab = str('월말일현황', col + '1'); if (lab) ms.push({ label: lab, date: iso('월말일현황', col + '2') }); });
+    // 제목을 못 찾으면 이전 배치(당월창출잉여 열 추가 전)로 읽음
+    if (!hd.total || !hd.buy) hd = { fx: 'E', buy: 'G', total: 'J', stock: 'K', cash: 'M', issue: 'C', memo: 'O' };
+    var mrows = [], liveMemo = {}, liveIssue = {}, yr = null, lastM = lastRow(MS);
+    for (r = 5; r <= lastM; r++) {
+      var a = v(MS, 'A' + r); if (typeof a === 'number' && a > 1900 && a < 2200 && !f(MS, 'A' + r)) yr = a;
+      var mo = num(MS, 'B' + r); if (!yr || !mo) continue;
+      var ym = yr + '-' + String(mo).padStart(2, '0');
+      var jf = f(MS, hd.total + r), jv = num(MS, hd.total + r);
+      var issueCol = hd.issue || 'C', ic = X.utils.decode_col(issueCol);
+      var issue = [str(MS, issueCol + r), str(MS, EC(ic + 1) + r)].filter(Boolean).join(' / '), memo2 = hd.memo ? str(MS, hd.memo + r) : '';
+      if (jf) { if (!/\$[A-Z]+\$\d+/.test(jf)) { if (memo2) liveMemo[ym] = memo2; if (issue) liveIssue[ym] = issue; } continue; }
+      if (jv == null) continue;
+      mrows.push({ ym: ym, issue: issue, fx: r6(num(MS, hd.fx + r)), buy: r6(num(MS, hd.buy + r)) || 0, total: r6(jv), stock: r6(num(MS, hd.stock + r)) || 0, cash: r6(num(MS, hd.cash + r)) || 0,
+        sur: hd.sur ? r6(num(MS, hd.sur + r)) : null, memo: memo2 });
+    }
+    // 목표액과 달성 기록(1억, 2억 …)은 1행 제목으로 찾음
+    var ms = [], goalX = null;
+    for (ci = 15; ci < 45; ci++) {
+      var lab = str(MS, EC(ci) + '1');
+      if (/목표액/.test(lab)) { var gv = num(MS, EC(ci) + '2'); if (gv > 1e6 && !goalX) goalX = gv; }
+      else if (/^\d+\s*억$/.test(lab)) ms.push({ label: lab, date: iso(MS, EC(ci) + '2') });
+    }
+    if (goalX) settings.goal = goalX;
     var monthend = { rows: mrows, liveMemo: liveMemo, liveIssue: liveIssue, milestones: ms };
 
     /* --- 배당 --- */
