@@ -598,7 +598,7 @@ td { border-bottom-color: var(--line); }
   var W = null, wid = 0, wq = {};
   window.__parseXlsx = function (b64, prev) {
     if (!window.Worker) return Promise.reject({ code: 'tool_error', message: 'no worker' });
-    if (!W) { W = new Worker('worker.js?v=24'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
+    if (!W) { W = new Worker('worker.js?v=25'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
     return new Promise(function (res, rej) { var id = ++wid; wq[id] = { res: res, rej: rej }; W.postMessage({ id: id, b64: b64, prev: JSON.parse(JSON.stringify(prev)) }); });
   };
   window.claude = { use: function (n) { return Promise.resolve(n === 'db' ? db : n === 'mcp' ? mcp : n === 'downloads' ? downloads : null); } };
@@ -648,6 +648,16 @@ var ENG = (function () {
   function tkMap(st) { var m = {}; st.tickers.forEach(function (t) { m[t.t] = t; }); return m; }
   function isSell(r) { return r.k === 'S'; }
   function isClosed(r) { return !r.d || !!r.sd; } // 날짜 없는 요약행·전량매도행 = 보유 집계 제외
+  function xirr(cf) {
+    cf = cf.filter(function (c) { return c[0] != null && isFinite(c[1]) && c[1] !== 0; });
+    if (cf.length < 2) return null;
+    var d0 = Math.min.apply(null, cf.map(function (c) { return c[0]; }));
+    var f = function (r) { return cf.reduce(function (s, c) { return s + c[1] / Math.pow(1 + r, (c[0] - d0) / 365); }, 0); };
+    var lo = -0.99, hi = 10, flo = f(lo), fhi = f(hi);
+    if (!(flo * fhi < 0)) return null;
+    for (var i = 0; i < 200; i++) { var m = (lo + hi) / 2, fm = f(m); if (Math.abs(fm) < 1e-6 || hi - lo < 1e-12) return m; if (flo * fm < 0) { hi = m; fhi = fm; } else { lo = m; flo = fm; } }
+    return (lo + hi) / 2;
+  }
   function rowCost(r, tk) {
     if (r.krw != null) return r.krw;
     if ((r.c || (tk && tk.c)) === 'USD') return r.p * r.q * (r.fx != null ? r.fx : (tk && tk.fx) || 0);
@@ -743,7 +753,14 @@ var ENG = (function () {
     var divEstSum = sum(divEst, function (d) { return d.amt; });
     var profit = ev - cost;
     var totalGain = divAll + profit + rzSum;
-    var allAnnual = cost ? ev / cost - 1 : 0; // 엑셀 AG11: 가중보유 공란 → 누적수익률
+    // 엑셀 BOARD AG11과 같은 방식: 보유 종목 매수(거래일)·배당(매월 15일)·현재 평가액으로 XIRR
+    var tset = {}; st.tickers.forEach(function (tk) { tset[tk.t] = tk; });
+    var cf = [];
+    trades.forEach(function (r) { if (r.d && !isSell(r) && tset[r.t]) cf.push([serial(r.d), -rowCost(r, tset[r.t])]); });
+    divRows.forEach(function (d) { if (tset[d.t] && d.krw > 0 && d.ym) cf.push([serial(d.ym + '-15'), d.krw]); });
+    cf.push([today, ev]);
+    var allAnnual = xirr(cf);
+    if (allAnnual == null) allAnnual = cost ? ev / cost - 1 : 0;
     return {
       fx: fx, holdings: H, cost: cost, eval: ev, profit: profit, rate: cost ? profit / cost : 0,
       cash: cash, deposit: +st.deposit || 0, cashBal: +st.cashBal || 0, bilUsd: +st.bilUsd || 0, bilKrw: bilKrw, total: total,
