@@ -30,7 +30,7 @@
   --up: #ff5c6c;
   --down: #5b9bff;
   --warn: #f5b547;
-  --c-SPCX: #a78bfa; --c-NSD100: #2dd4bf; --c-SP500: #60a5fa; --c-SCHD: #ff6b6b; --c-GOLD: #fbbf24; --c-CASH: #94a3b8;
+  --c-SPCX: #a78bfa; --c-NSD100: #2dd4bf; --c-SP500: #60a5fa; --c-SCHD: #ff6b6b; --c-GOLD: #fbbf24; --c-BIT: #f7931a; --c-CASH: #94a3b8;
   --font-body: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   --font-display: -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
   --r: 20px;
@@ -598,7 +598,7 @@ td { border-bottom-color: var(--line); }
   var W = null, wid = 0, wq = {};
   window.__parseXlsx = function (b64, prev) {
     if (!window.Worker) return Promise.reject({ code: 'tool_error', message: 'no worker' });
-    if (!W) { W = new Worker('worker.js?v=25'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
+    if (!W) { W = new Worker('worker.js?v=27'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
     return new Promise(function (res, rej) { var id = ++wid; wq[id] = { res: res, rej: rej }; W.postMessage({ id: id, b64: b64, prev: JSON.parse(JSON.stringify(prev)) }); });
   };
   window.claude = { use: function (n) { return Promise.resolve(n === 'db' ? db : n === 'mcp' ? mcp : n === 'downloads' ? downloads : null); } };
@@ -743,7 +743,7 @@ var ENG = (function () {
     var usdCostSum = sum(usdH, function (h) { return h.usdCost; }) + (+st.bilUsd || 0);
     var avgFx = usdCostSum ? (sum(usdH, function (h) { return h.usdCost * h.buyFx; }) + st.bilFx * st.bilUsd) / usdCostSum : 0;
     var fxGain = sum(usdH, function (h) { return h.fxGain; }) + (fx - st.bilFx) * st.bilUsd;
-    var groups = ['SPCX', 'NSD100', 'S&P500', 'SCHD', 'GOLD'].map(function (g) {
+    var groups = ['SPCX', 'NSD100', 'S&P500', 'SCHD', 'GOLD', 'BIT'].map(function (g) {
       var a = sum(H.filter(function (h) { return h.g === g; }), function (h) { return h.eval; });
       return { g: g, amt: a, w: total ? a / total : 0 };
     });
@@ -752,20 +752,22 @@ var ENG = (function () {
     divEst.push({ t: 'BIL', dy: st.bilDy || 0, tax: st.bilTax || 0, amt: (st.bilDy || 0) * bilKrw * (1 - (st.bilTax || 0)) });
     var divEstSum = sum(divEst, function (d) { return d.amt; });
     var profit = ev - cost;
-    var totalGain = divAll + profit + rzSum;
+    // 엑셀 G1·C8과 같게: 총 수익·수익률은 비트코인 제외 (총자산에는 포함)
+    var bitH = H.filter(function (h) { return h.g === 'BIT'; }), bitCost = sum(bitH, function (h) { return h.cost; }), bitEv = sum(bitH, function (h) { return h.eval; });
+    var totalGain = divAll + (profit - (bitEv - bitCost)) + rzSum;
     // 엑셀 BOARD AG11과 같은 방식: 보유 종목 매수(거래일)·배당(매월 15일)·현재 평가액으로 XIRR
-    var tset = {}; st.tickers.forEach(function (tk) { tset[tk.t] = tk; });
+    var tset = {}; st.tickers.forEach(function (tk) { if (tk.g !== 'BIT') tset[tk.t] = tk; });
     var cf = [];
     trades.forEach(function (r) { if (r.d && !isSell(r) && tset[r.t]) cf.push([serial(r.d), -rowCost(r, tset[r.t])]); });
     divRows.forEach(function (d) { if (tset[d.t] && d.krw > 0 && d.ym) cf.push([serial(d.ym + '-15'), d.krw]); });
-    cf.push([today, ev]);
+    cf.push([today, ev - bitEv]);
     var allAnnual = xirr(cf);
     if (allAnnual == null) allAnnual = cost ? ev / cost - 1 : 0;
     return {
       fx: fx, holdings: H, cost: cost, eval: ev, profit: profit, rate: cost ? profit / cost : 0,
       cash: cash, deposit: +st.deposit || 0, cashBal: +st.cashBal || 0, bilUsd: +st.bilUsd || 0, bilKrw: bilKrw, total: total,
       divAll: divAll, divYield: cost ? divAll / cost : 0, realized: rz, realizedSum: rzSum,
-      totalGain: totalGain, totalGainRate: cost ? totalGain / cost : 0, allAnnual: allAnnual,
+      totalGain: totalGain, totalGainRate: (cost - bitCost) ? totalGain / (cost - bitCost) : 0, allAnnual: allAnnual,
       usdHeld: sum(usdH, function (h) { return h.evalUsd; }) + (+st.bilUsd || 0), avgFx: avgFx, fxGain: fxGain,
       groups: groups, divEst: divEst, divEstSum: divEstSum, firstAll: Math.max.apply(null, H.map(function (h) { return h.firstM; }).concat([0]))
     };
@@ -775,7 +777,7 @@ var ENG = (function () {
   function monthlyBuys(st, trades) {
     var tm = tkMap(st), m = {};
     trades.forEach(function (r) {
-      var tk = tm[r.t]; if (!tk || isClosed(r) || isSell(r)) return;
+      var tk = tm[r.t]; if (!tk || isClosed(r) || isSell(r) || r.xb) return;
       var ym = ymOf(r.d), o = m[ym] = m[ym] || { ym: ym, per: {}, total: 0, n: 0 };
       o.n++;
       var p = o.per[r.t] = o.per[r.t] || { usd: 0, q: 0, krw: 0 };
@@ -916,7 +918,7 @@ if (typeof module !== 'undefined') module.exports = ENG;
 var XIMP = (function () {
   function parse(X, buf, prev) {
     var wb = X.read(buf, { type: 'array', cellFormula: true, cellDates: false, cellStyles: false, cellHTML: false, cellText: false, cellNF: false, sheets: ['BOARD', '목표비중', '거래내역', '월말일현황', '배당', '자녀증여', 'PLAN', 'SIM', '2031-40추계'] });
-    var need = ['BOARD', '거래내역', '월말일현황', '배당', '자녀증여', 'PLAN', 'SIM'];
+    var need = ['BOARD', '거래내역', '월말일현황', '배당'];
     var miss = need.filter(function (n) { return !wb.Sheets[n]; });
     if (miss.length) throw new Error('시트가 없습니다: ' + miss.join(', '));
     function sh(n) { return wb.Sheets[n]; }
@@ -1005,6 +1007,24 @@ var XIMP = (function () {
       }
       trades.push(row);
     }
+
+    /* --- 비트코인: BOARD의 '비트코인' 표(매수량·평단·현재가)를 찾아 보유 종목으로 추가 --- */
+    (function () {
+      var S = sh('BOARD'), R = X.utils.decode_range(S['!ref']), at = null;
+      for (var rr = 0; rr <= Math.min(R.e.r, 80) && !at; rr++) for (var cc = 0; cc <= R.e.c; cc++) {
+        var x = S[X.utils.encode_cell({ r: rr, c: cc })];
+        if (x && typeof x.v === 'string' && x.v.replace(/\s/g, '') === '비트코인') { at = { r: rr, c: cc }; break; }
+      }
+      if (!at) return;
+      var L = X.utils.encode_col(at.c), V = X.utils.encode_col(at.c + 1), get = {};
+      for (var k = 1; k <= 10; k++) { var lab = str('BOARD', L + (at.r + 1 + k)).replace(/\s/g, ''); if (lab && get[lab] == null) get[lab] = num('BOARD', V + (at.r + 1 + k)); }
+      var qty = get['매수량'], avg = get['평단'], price = get['현재가'];
+      if (!(qty > 0)) return;
+      var name = '비트코인', ex = tickers.filter(function (t) { return t.t === name; })[0];
+      if (ex) { ex.price = price || avg || 0; ex.g = 'BIT'; ex.c = 'KRW'; ex.acct = ex.acct || '코인'; }
+      else tickers.push({ t: name, c: 'KRW', g: 'BIT', acct: '코인', price: price || avg || 0, dy: 0, tax: 0, inBuy: false });
+      trades.push({ id: 'btc', t: name, p: avg || price, q: qty, d: settings.asOf || new Date().toISOString().slice(0, 10), xb: 1 });
+    })();
 
     /* --- 월말일현황 (열 위치는 3~4행 제목으로 찾음: 열을 끼워 넣어도 동작) --- */
     var MS = '월말일현황', EC = X.utils.encode_col, hd = {};
@@ -1098,8 +1118,9 @@ var XIMP = (function () {
     };
 
     /* --- SIM --- */
-    var sim = { fxNow: num('SIM', 'B8'), prices: {} };
-    POS.forEach(function (p, i) { sim.prices[tickers[i].t] = num('SIM', p.price); });
+    var hasSim = !!sh('SIM');
+    var sim = { fxNow: (hasSim && num('SIM', 'B8')) || settings.fxNow, prices: {} };
+    POS.forEach(function (p, i) { sim.prices[tickers[i].t] = (hasSim && num('SIM', p.price)) || tickers[i].price; });
 
     return { settings: settings, trades: trades, sim: sim, monthend: monthend, dividend: dividend, kids: kids, plan: plan, source: 'excel', check: { total: num('BOARD', 'X3') } };
   }
@@ -1116,8 +1137,8 @@ var S = { settings: null, sim: null, plan: null, monthend: null, dividend: null,
 var UI = { tf: 'all', months: 3, openMonths: {}, openHold: {}, simDirty: null };
 var DB = null, DL = null, pendingRender = false, gotApp = false, gotLedger = false;
 var APP_DOCS = ['settings', 'sim', 'plan', 'monthend', 'dividend', 'kids'];
-var GROUP_NAME = { SPCX: 'SPCX', NSD100: '나스닥100', 'S&P500': 'S&P500', SCHD: 'SCHD', GOLD: '금', CASH: '현금+채권' };
-var GROUP_VAR = { SPCX: 'SPCX', NSD100: 'NSD100', 'S&P500': 'SP500', SCHD: 'SCHD', GOLD: 'GOLD', CASH: 'CASH' };
+var GROUP_NAME = { SPCX: 'SPCX', NSD100: '나스닥100', 'S&P500': 'S&P500', SCHD: 'SCHD', GOLD: '금', BIT: '비트코인', CASH: '현금+채권' };
+var GROUP_VAR = { SPCX: 'SPCX', NSD100: 'NSD100', 'S&P500': 'SP500', SCHD: 'SCHD', GOLD: 'GOLD', BIT: 'BIT', CASH: 'CASH' };
 var EDIT_ACTS = ['prices', 'addTrade', 'editTrade', 'closeMonth', 'editMonth', 'addMilestone', 'addDiv', 'editDiv', 'addKidDep', 'addKidBuy', 'editKidDep', 'editKidBuy', 'addTicker', 'delTicker'];
 var DIV_TICKERS = ['SCHD', 'QQQM', 'SPYM', 'BIL', '타이거S&P500', '타이거나스닥100', 'KODEX미국30년국채액티브(H)'];
 var USD_DIV = { SCHD: 1, QQQM: 1, SPYM: 1, BIL: 1 };
@@ -1468,13 +1489,13 @@ function vBoard(C) {
   h += vTaxAccts(C);
   return h + '</div>';
 }
-var GROUP_HEX = { SPCX: '#a78bfa', NSD100: '#2dd4bf', 'S&P500': '#60a5fa', SCHD: '#ff6b6b', GOLD: '#fbbf24', CASH: '#94a3b8' };
+var GROUP_HEX = { SPCX: '#a78bfa', NSD100: '#2dd4bf', 'S&P500': '#60a5fa', SCHD: '#ff6b6b', GOLD: '#fbbf24', BIT: '#f7931a', CASH: '#94a3b8' };
 function allocBar(groups) {
   var x = 0, segs = groups.map(function (g) { var w = g.w * 100, r = '<rect x="' + x.toFixed(3) + '" y="0" width="' + Math.max(0, w - 0.4).toFixed(3) + '" height="14" fill="' + GROUP_HEX[g.g] + '"/>'; x += w; return r; }).join('');
   return '<svg class="allocsvg" viewBox="0 0 100 14" preserveAspectRatio="none" width="100%" height="14" role="img" aria-label="자산군 비중" style="display:block;border-radius:7px;overflow:hidden"><defs><clipPath id="ac"><rect width="100" height="14" rx="3.5"/></clipPath></defs><g clip-path="url(#ac)">' + segs + '</g></svg>';
 }
 /* 박스형(트리맵) 비중 그래프 — 미국증시 현황판 방식. 작은 칸은 선을 빼서 아래에 이름·% 표시 */
-var TM_COLOR = { SCHD: '#d64a5a', NSD100: '#0f9b88', 'S&P500': '#3a6be0', CASH: '#5a6577', SPCX: '#7c55cf', GOLD: '#c9981a' };
+var TM_COLOR = { SCHD: '#d64a5a', NSD100: '#0f9b88', 'S&P500': '#3a6be0', CASH: '#5a6577', SPCX: '#7c55cf', GOLD: '#c9981a', BIT: '#d9770f' };
 function squarify(vals, x, y, w, h) {
   var out = [], items = vals.map(function (v, i) { return { i: i, a: v }; });
   var worst = function (row, side) {
@@ -2239,7 +2260,7 @@ function vSetup() {
   h += secT('종목 설정', 'BOARD에 집계할 종목');
   h += st.tickers.map(function (t, i) {
     return '<section class="card"><div style="display:flex;align-items:center;gap:8px"><b style="flex:1">' + esc(t.t) + '</b><span class="pill gray">' + t.c + '</span><button class="btn sm ghost danger" type="button" data-act="delTicker" data-i="' + i + '">집계에서 빼기</button></div><div class="grid2" style="margin-top:8px">' +
-      sel('tg-' + i, '자산군', 'settings', 'tickers.' + i + '.g', t.g, ['SPCX', 'NSD100', 'S&P500', 'SCHD', 'GOLD']) +
+      sel('tg-' + i, '자산군', 'settings', 'tickers.' + i + '.g', t.g, ['SPCX', 'NSD100', 'S&P500', 'SCHD', 'GOLD', 'BIT']) +
       sel('ta-' + i, '계좌', 'settings', 'tickers.' + i + '.acct', t.acct, ['해외직투', 'ISA', '연금저축', 'IRP', '금현물계좌', '일반']) +
       (t.c === 'USD' ? fld('tf-' + i, '매수환율(평균)', 'settings', 'tickers.' + i + '.fx', t.fx, 'any') : '') +
       fld('td-' + i, '연배당률(%)', 'settings', 'tickers.' + i + '.dy', t.dy, 'any', 'pct') + fld('tx-' + i, '배당 세율(%)', 'settings', 'tickers.' + i + '.tax', t.tax, 'any', 'pct') +

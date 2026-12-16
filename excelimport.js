@@ -2,7 +2,7 @@
 var XIMP = (function () {
   function parse(X, buf, prev) {
     var wb = X.read(buf, { type: 'array', cellFormula: true, cellDates: false, cellStyles: false, cellHTML: false, cellText: false, cellNF: false, sheets: ['BOARD', '목표비중', '거래내역', '월말일현황', '배당', '자녀증여', 'PLAN', 'SIM', '2031-40추계'] });
-    var need = ['BOARD', '거래내역', '월말일현황', '배당', '자녀증여', 'PLAN', 'SIM'];
+    var need = ['BOARD', '거래내역', '월말일현황', '배당'];
     var miss = need.filter(function (n) { return !wb.Sheets[n]; });
     if (miss.length) throw new Error('시트가 없습니다: ' + miss.join(', '));
     function sh(n) { return wb.Sheets[n]; }
@@ -91,6 +91,24 @@ var XIMP = (function () {
       }
       trades.push(row);
     }
+
+    /* --- 비트코인: BOARD의 '비트코인' 표(매수량·평단·현재가)를 찾아 보유 종목으로 추가 --- */
+    (function () {
+      var S = sh('BOARD'), R = X.utils.decode_range(S['!ref']), at = null;
+      for (var rr = 0; rr <= Math.min(R.e.r, 80) && !at; rr++) for (var cc = 0; cc <= R.e.c; cc++) {
+        var x = S[X.utils.encode_cell({ r: rr, c: cc })];
+        if (x && typeof x.v === 'string' && x.v.replace(/\s/g, '') === '비트코인') { at = { r: rr, c: cc }; break; }
+      }
+      if (!at) return;
+      var L = X.utils.encode_col(at.c), V = X.utils.encode_col(at.c + 1), get = {};
+      for (var k = 1; k <= 10; k++) { var lab = str('BOARD', L + (at.r + 1 + k)).replace(/\s/g, ''); if (lab && get[lab] == null) get[lab] = num('BOARD', V + (at.r + 1 + k)); }
+      var qty = get['매수량'], avg = get['평단'], price = get['현재가'];
+      if (!(qty > 0)) return;
+      var name = '비트코인', ex = tickers.filter(function (t) { return t.t === name; })[0];
+      if (ex) { ex.price = price || avg || 0; ex.g = 'BIT'; ex.c = 'KRW'; ex.acct = ex.acct || '코인'; }
+      else tickers.push({ t: name, c: 'KRW', g: 'BIT', acct: '코인', price: price || avg || 0, dy: 0, tax: 0, inBuy: false });
+      trades.push({ id: 'btc', t: name, p: avg || price, q: qty, d: settings.asOf || new Date().toISOString().slice(0, 10), xb: 1 });
+    })();
 
     /* --- 월말일현황 (열 위치는 3~4행 제목으로 찾음: 열을 끼워 넣어도 동작) --- */
     var MS = '월말일현황', EC = X.utils.encode_col, hd = {};
@@ -184,8 +202,10 @@ var XIMP = (function () {
     };
 
     /* --- SIM --- */
-    var sim = { fxNow: num('SIM', 'B8'), prices: {} };
-    POS.forEach(function (p, i) { sim.prices[tickers[i].t] = num('SIM', p.price); });
+    // SIM 시트가 없으면(삭제됨) 현재 BOARD 값으로 시뮬레이션 시작값을 채움
+    var hasSim = !!sh('SIM');
+    var sim = { fxNow: (hasSim && num('SIM', 'B8')) || settings.fxNow, prices: {} };
+    POS.forEach(function (p, i) { sim.prices[tickers[i].t] = (hasSim && num('SIM', p.price)) || tickers[i].price; });
 
     return { settings: settings, trades: trades, sim: sim, monthend: monthend, dividend: dividend, kids: kids, plan: plan, source: 'excel', check: { total: num('BOARD', 'X3') } };
   }
