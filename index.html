@@ -475,6 +475,10 @@ td { border-bottom-color: var(--line); }
 #pwaSetup { position: fixed; inset: 0; z-index: 80; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 24px 16px; }
 #pwaSetup .setup-in { width: 100%; max-width: 420px; display: grid; gap: 12px; }
 #pwaSetup h2 { margin: 0; font-size: 22px; }
+
+.surtag { display: inline-flex; align-items: center; gap: 5px; margin: 5px 0 3px; padding: 3px 9px 3px 7px; border-radius: 999px; background: rgba(255,176,32,.14); border: 1px solid rgba(255,176,32,.45); color: #ffc04d; font-size: 12.5px; font-weight: 600; }
+.surtag i { width: 8px; height: 8px; border-radius: 2px; background: #ffb020; display: inline-block; }
+.surtag b { font-weight: 800; color: #ffb020; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
@@ -598,7 +602,7 @@ td { border-bottom-color: var(--line); }
   var W = null, wid = 0, wq = {};
   window.__parseXlsx = function (b64, prev) {
     if (!window.Worker) return Promise.reject({ code: 'tool_error', message: 'no worker' });
-    if (!W) { W = new Worker('worker.js?v=27'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
+    if (!W) { W = new Worker('worker.js?v=30'); W.onmessage = function (e) { var p = wq[e.data.id]; if (!p) return; delete wq[e.data.id]; if (e.data.ok) p.res(e.data.o); else p.rej({ code: 'tool_error', message: e.data.msg }); }; }
     return new Promise(function (res, rej) { var id = ++wid; wq[id] = { res: res, rej: rej }; W.postMessage({ id: id, b64: b64, prev: JSON.parse(JSON.stringify(prev)) }); });
   };
   window.claude = { use: function (n) { return Promise.resolve(n === 'db' ? db : n === 'mcp' ? mcp : n === 'downloads' ? downloads : null); } };
@@ -814,7 +818,8 @@ var ENG = (function () {
     rows.forEach(function (r, i) {
       var p = rows[i - 1];
       // 당월 창출 잉여 = 당월 매수액 + 현금·채권 증감 (엑셀 값이 있으면 그대로, 없으면 계산)
-      if (r.sur == null) r.sur = p ? (r.buy || 0) + (r.cash || 0) - (p.cash || 0) : null;
+      // 당월 창출 잉여 = 매수액 + 현금·채권 증감 − 당월 매도대금 − 당월 배당 (엑셀 G열과 같은 식, 음수면 0)
+      if (r.sur == null) r.sur = p ? Math.max(0, (r.buy || 0) + (r.cash || 0) - (p.cash || 0) - ((st.sellM || {})[r.ym] || 0) - ((st.divM || {})[r.ym] || 0)) : null;
       r.fxChg = p && p.fx ? (r.fx - p.fx) / p.fx : null;
       r.chg = p ? r.total - p.total : null;
       r.chgRate = p && p.total ? r.chg / p.total : null;
@@ -1350,7 +1355,11 @@ function ctx() {
   var T = trades(), st = S.settings;
   var B = ENG.board(st, T, S.dividend.rows, {});
   var MB = ENG.monthlyBuys(st, T);
-  var M = ENG.monthly({ goal: st.goal, owner: S.plan.people[0] }, S.monthend, B, MB);
+  var sellM = {}, divM = {}, tmx = {};
+  st.tickers.forEach(function (t) { tmx[t.t] = t; });
+  T.forEach(function (r) { if (r.sd && r.sq && r.sp && !r.xb) { var k = r.sd.slice(0, 7), t = tmx[r.t] || {}; sellM[k] = (sellM[k] || 0) + r.sq * r.sp * (t.c === 'USD' ? (r.sfx || r.fx || B.fx) : 1); } });
+  (S.dividend.rows || []).forEach(function (d) { if (d.ym) divM[d.ym] = (divM[d.ym] || 0) + (d.krw || 0); });
+  var M = ENG.monthly({ goal: st.goal, owner: S.plan.people[0], sellM: sellM, divM: divM }, S.monthend, B, MB);
   CTX = { T: T, B: B, MB: MB, M: M, day: today() }; CTX_KEY = key; return CTX;
 }
 
@@ -1810,7 +1819,7 @@ function vMonthly(C) {
   // rows
   h += secT('월말 자산 변동', '최근 월부터');
   h += '<div class="list">' + M.rows.slice().reverse().map(function (r) {
-    return '<button type="button" class="li" data-act="editMonth" data-ym="' + r.ym + '"><div class="d"><b>' + (+r.ym.slice(5)) + '월</b>' + r.ym.slice(0, 4) + '</div><div class="mid"><div class="t">' + eok(r.total) + (r.live ? ' <span class="pill warn">진행 중</span>' : '') + '</div><div class="s">주식 ' + pct(r.stockW, 1) + ' · 현금 ' + pct(r.cashW, 1) + ' · 매수 ' + man(r.buy) + ' · 환율 ' + dec(r.fx, 0) + (r.fxChg != null ? '(' + pct(r.fxChg, 1, true) + ')' : '') + (r.issue ? ' · ' + esc(r.issue) : '') + (r.memo ? ' · ' + esc(r.memo) : '') + '</div></div><div class="r">' + (r.chg != null ? '<span class="' + cls(r.chg) + '">' + (r.chg > 0 ? '+' : '') + man(r.chg) + '</span><div class="s">' + pct(r.chgRate, 1, true) + '</div>' : '') + '</div></button>';
+    return '<button type="button" class="li" data-act="editMonth" data-ym="' + r.ym + '"><div class="d"><b>' + (+r.ym.slice(5)) + '월</b>' + r.ym.slice(0, 4) + '</div><div class="mid"><div class="t">' + eok(r.total) + (r.live ? ' <span class="pill warn">진행 중</span>' : '') + '</div>' + (r.sur != null ? '<div class="surtag"><i></i>창출 잉여 <b>' + (r.sur > 0 ? '+' : '') + man(r.sur) + '</b></div>' : '') + '<div class="s">주식 ' + pct(r.stockW, 1) + ' · 현금 ' + pct(r.cashW, 1) + ' · 매수 ' + man(r.buy) + ' · 환율 ' + dec(r.fx, 0) + (r.fxChg != null ? '(' + pct(r.fxChg, 1, true) + ')' : '') + (r.issue ? ' · ' + esc(r.issue) : '') + (r.memo ? ' · ' + esc(r.memo) : '') + '</div></div><div class="r">' + (r.chg != null ? '<span class="' + cls(r.chg) + '">' + (r.chg > 0 ? '+' : '') + man(r.chg) + '</span><div class="s">' + pct(r.chgRate, 1, true) + '</div>' : '') + '</div></button>';
   }).join('') + '</div>';
   // yearly
   var by = (S.plan.people[0] || {}).birth || '1980-01-01';
@@ -1849,13 +1858,13 @@ function assetChart(M, goal) {
   var fax = [fmin + fpad, (fmin + fmax) / 2, fmax - fpad].map(function (v) { return '<text x="' + (W - R + 4) + '" y="' + (fy(v) + 3).toFixed(1) + '" text-anchor="start" style="fill:#ff8a96">' + Math.round(v).toLocaleString('ko-KR') + '</text>'; }).join('');
   var last = rows[n - 1], lx = cx(n - 1);
   var top = '<text x="' + Math.min(lx, W - R - 2).toFixed(1) + '" y="' + (y(last.total) - 5).toFixed(1) + '" text-anchor="end" style="fill:var(--ink);font-weight:700">' + dec(last.total / 1e8, 2) + '억</text>';
-  var lastSur = rows.filter(function (r) { return !r.live && r.sur != null; }).pop(), avgSur = 0, ns = 0;
+  var lastSur = rows.filter(function (r) { return r.sur != null; }).pop(), avgSur = 0, ns = 0;
   rows.forEach(function (r) { if (!r.live && r.sur != null) { avgSur += r.sur; ns++; } });
   return '<div class="achead"><span><i style="background:#5b7cf0"></i>기존 주식+현금</span><span><i style="background:#ffb020"></i>당월 창출 잉여</span><span><i class="ln"></i>환율</span></div>' +
     '<svg class="chart" viewBox="0 0 ' + W + ' ' + Hh + '" width="100%" role="img" aria-label="월말 총자산 막대그래프: 기존 자산과 당월 창출 잉여, 환율">' + grid + bars +
     '<path d="' + fl + '" fill="none" stroke="#ff5c6c" stroke-width="1.6" stroke-linejoin="round"/>' + fdots + fax + top + lbl + '</svg>' +
-    '<div class="acsum"><div><b>' + (lastSur ? man(lastSur.sur, 0) : '-') + '</b><span>' + (lastSur ? (+lastSur.ym.slice(5)) + '월 창출 잉여' : '창출 잉여') + '</span></div><div><b>' + (ns ? man(avgSur / ns, 0) : '-') + '</b><span>월평균 창출 잉여</span></div></div>' +
-    '<p class="note" style="margin-top:4px">당월 창출 잉여 = 당월 매수액 + 현금·채권 증감. 주가와 상관없이 그달 새로 들어온 돈입니다. 흐린 막대는 진행 중인 이번 달입니다.</p>';
+    '<div class="acsum"><div><b>' + (lastSur ? man(lastSur.sur, 0) : '-') + '</b><span>' + (lastSur ? (+lastSur.ym.slice(5)) + '월 창출 잉여' + (lastSur.live ? ' (진행 중)' : '') : '창출 잉여') + '</span></div><div><b>' + (ns ? man(avgSur / ns, 0) : '-') + '</b><span>월평균 창출 잉여</span></div></div>' +
+    '<p class="note" style="margin-top:4px">당월 창출 잉여 = 당월 매수액 + 현금·채권 증감 − 매도대금 − 배당. 주가·배당과 상관없이 그달 새로 넣은 돈입니다. 흐린 막대는 진행 중인 이번 달입니다.</p>';
 }
 
 /* ---------- 배당 ---------- */
